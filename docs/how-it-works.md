@@ -38,7 +38,7 @@ YOLO 是一系列目标检测模型，全称 *You Only Look Once*。给它一张
 
 `car 0.98` 里的 0.98 表示这次检测的置信度。框底要是多包进去一截车影，即使模型很有把握画面里是一辆车，落地点仍会偏。测速时尤其要留意框的下边缘。
 
-现有程序中，鼠标拖框的人完成了选车这一步。接入 [YOLO](https://docs.ultralytics.com/modes/predict/) 后，就可以让程序自动找到陆续进入画面的车辆。
+现有程序里，手动的 `track` 用鼠标拖框选车；`--tracker yolo` 则通过 [YOLO](https://docs.ultralytics.com/modes/predict/) 检测并让 ByteTrack 给陆续进入画面的车辆分配 ID。初版用框底中点作为落地点，还没有把点追踪器接到每辆车上。
 
 ### ByteTrack 负责把前后两帧的框连起来
 
@@ -91,7 +91,7 @@ ID 仍会认错。要是 17 号突然从左车道跳到右车道，速度也跟�
 2. 看车身上那几个点从上一帧到当前帧移动了多少。有一个点跑到了背景上，就让其他点来判断这次运动。
 3. 用运动一致的点估计车身在画面里的平移、旋转和缩放，把同样的变换用到 G 上。跟丢时停止更新，别把背景的运动算给车。
 
-当前 [tracking.py](../track_prediction/tracking.py) 用 LK 光流做第 2 步，用 RANSAC 找出运动一致的点。以后换成神经网络，得到的依然是一组图像特征点。G 的位置仍然需要我们估计。车辆大角度转弯、只露出半个车身时，这个近似会变差。
+光流基线在 [optical_flow.py](../track_prediction/trackers/optical_flow.py) 用 LK 光流做第 2 步，用 RANSAC 找出运动一致的点。[trackers/](../track_prediction/trackers) 中的 CoTracker3 和 TAPNext 适配器用模型输出的同一组点位，仍交给同一套 RANSAC 相似变换来估计 G 的位置。车辆大角度转弯、只露出半个车身时，这个近似会变差。
 
 ### 光流、CoTracker 和 TAPNext 各怎么看视频
 

@@ -14,6 +14,7 @@ dist/
 .env
 .env.*
 .tmp/
+torchinductor_*/
 Thumbs.db
 .DS_Store
 

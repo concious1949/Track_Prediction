@@ -12,6 +12,7 @@ dependencies = ["numpy>=1.26"]
 
 [project.optional-dependencies]
 video = ["opencv-python>=4.9", "av>=12"]
+models = ["einops>=0.8", "ultralytics>=8.3", "lap>=0.5.12"]
 
 [project.scripts]
 track-prediction = "track_prediction.cli:main"

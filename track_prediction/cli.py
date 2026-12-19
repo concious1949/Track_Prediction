@@ -7,6 +7,7 @@ from pathlib import Path
 from .geometry import Scene
 from .motion import MotionEstimator
 from .reports import read_tracks, write_reports
+from .trackers.factory import TRACKERS
 
 
 def nonnegative(value):
@@ -29,8 +30,20 @@ def parser():
     cal = commands.add_parser("calibrate", help="按给定路面坐标依次点击标定点")
     cal.add_argument("--ground", type=Path, required=True, help="米制路面点 JSON")
     cal.add_argument("--out", type=Path, required=True, help="输出标定 JSON 路径")
-    track = commands.add_parser("track", help="手选车辆，追踪并预览测速与预测结果")
+    track = commands.add_parser("track", help="追踪车辆并预览测速与预测结果")
     track.add_argument("--duration", type=positive, default=15, help="处理时长，默认 15 秒")
+    track.add_argument(
+        "--tracker", choices=TRACKERS, default="optical_flow",
+        help="追踪器：光流基线、CoTracker3 在线/离线、TAPNext，或 YOLO+ByteTrack 检测基线",
+    )
+    track.add_argument(
+        "--weights", type=Path,
+        help="模型权重路径；省略时使用项目 weights/ 下的默认权重",
+    )
+    track.add_argument(
+        "--device", default="auto",
+        help="推理设备，例如 auto、cpu、cuda:0；光流基线忽略此项",
+    )
     analyze = commands.add_parser("analyze", help="从像素轨迹 CSV 计算速度和预测误差")
     analyze.add_argument("--tracks", type=Path, required=True, help="输入像素轨迹 CSV")
     analyze.add_argument("--scene", type=Path, required=True, help="标定 JSON")
@@ -58,7 +71,8 @@ def run(args):
         from .pipeline import track
 
         states = track(args.video, args.start, args.duration, scene, args.out,
-                       args.horizons[0], args.limit)
+                       args.horizons[0], args.limit, tracker_name=args.tracker,
+                       weights=args.weights, device=args.device)
         if scene is None:
             return
     else:
@@ -76,9 +90,12 @@ def main():
     try:
         run(cli.parse_args())
     except ModuleNotFoundError as exc:
-        if exc.name not in {"av", "cv2"}:
-            raise
-        cli.error('视频功能需要额外依赖，请执行 python -m pip install -e ".[video]"')
+        if exc.name in {"av", "cv2"}:
+            cli.error('视频功能需要额外依赖，请执行 python -m pip install -e ".[video]"')
+        if exc.name in {"torch", "torchvision", "einops", "ultralytics",
+                        "cotracker", "tapnet"}:
+            cli.error('模型追踪需要额外依赖，请按 README 的“模型接入指南”配置环境')
+        raise
     except (ValueError, KeyError, OSError) as exc:
         cli.error(str(exc))
     return 0
