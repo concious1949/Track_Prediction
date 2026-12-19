@@ -4,7 +4,7 @@
 
 **第一次接手，建议先读 [从天桥上看一辆车](docs/how-it-works.md)。** 文中用同一辆车解释 YOLO 怎么找车、点追踪器怎么跟车、相机一晃会发生什么，以及卡尔曼滤波能帮上什么忙。
 
-目前可以从手动框选一辆车开始。三个命令各管一件事，`track` 用光流跟车，`calibrate` 标定路面，`analyze` 用保存的轨迹估速和预测。**CoTracker3、TAPNext、YOLO、自动稳像和卡尔曼滤波都还没接入。** 下面的用法按现有代码整理。合成示例给出了理论值，示例和实拍流程都还没有跑过。
+目前可以从手动框选一辆车开始。三个命令各管一件事，`track` 默认用光流跟车，也可用 `--tracker` 切换 CoTracker3、TAPNext 或 YOLO+ByteTrack，`calibrate` 标定路面，`analyze` 用保存的轨迹估速和预测。**自动稳像、卡尔曼滤波、匀加速预测和多车预览还没接入。** 合成示例给出了理论值，实拍流程还需要用真实视频验证。
 
 [快速开始](#快速开始) · [两个人怎么分工](#两个人怎么分工) · [当前架构](#当前架构) · [实拍操作](#实拍操作) · [数据格式](#数据格式) · [跨电脑交接](#跨电脑交接) · [模型接入指南](#模型接入指南) · [图形与运动部分怎么做](#图形与运动部分怎么做) · [联调与实验](#联调与实验) · [常见问题](#常见问题)
 
@@ -38,11 +38,11 @@ macOS 和 Linux 建环境时可用 `python3`，后续把 `.\.venv\Scripts\python
 New-Item -ItemType Directory -Force data/bridge01
 ```
 
-`track` 和 `calibrate` 使用 PyAV 解码并通过 OpenCV 窗口交互，需要可用的图形桌面。运行现有光流版本无需 GPU 或模型权重。只有接手深度模型的同学需要准备[模型环境](#模型接入指南)。
+`track` 和 `calibrate` 使用 PyAV 解码并通过 OpenCV 窗口交互，需要可用的图形桌面。运行光流基线无需 GPU 或模型权重；使用 YOLO、CoTracker3 或 TAPNext 时按[模型接入指南](#模型接入指南)运行准备脚本并加 `--tracker`。
 
 ## 两个人怎么分工
 
-还没拍到视频也能开工。A 负责拍摄、图形和运动分析，从[合成轨迹](#快速开始)开始。B 负责模型和视觉追踪，可以先看[模型接入指南](#模型接入指南)，用一段手边的短视频调试。
+还没拍到视频也能开工。A 负责拍摄、图形和运动分析，从[合成轨迹](#快速开始)开始。B 负责模型和视觉追踪；模型环境、CoTracker3、TAPNext 和 YOLO+ByteTrack 的初版见[模型接入指南](#模型接入指南)，接下来用实拍短视频检查落地点和 ID。
 
 | 阶段 | A · 图形学与运动学 | B · 视觉感知与模型 |
 | --- | --- | --- |
@@ -87,15 +87,17 @@ flowchart TD
 | 源文件 | 入口或类型 | 职责 |
 | --- | --- | --- |
 | [`__main__.py`](track_prediction/__main__.py) · [cli.py](track_prediction/cli.py) | `main`、`parser`、`run` | 解析三个子命令。视频依赖按需导入，CSV 分析可单独运行 |
-| [pipeline.py](track_prediction/pipeline.py) | `calibrate`、`track` | 获取起始帧、创建光流追踪器、串联预览和估计、保存原始轨迹。当前在这里直接构造 `OpticalFlowTracker` |
+| [pipeline.py](track_prediction/pipeline.py) | `calibrate`、`track` | 获取起始帧、按追踪器配置创建实例、串联预览和估计、保存原始轨迹和运行记录 |
 | [video.py](track_prediction/video.py) | `Frame`、`frames`、`select_vehicle`、`select_scene` | 解码为 BGR，保留视频时间。按窗口缩放比例把点击和框选换回原图像素 |
-| [tracking.py](track_prediction/tracking.py) | `VehicleTracker`、`OpticalFlowTracker`、`LostTrack` | 每帧输出所选车辆的一条落地点观测。可靠点过少时终止本次追踪 |
+| [tracking.py](track_prediction/tracking.py) | `VehicleTracker`、`OpticalFlowTracker`、`LostTrack` | 兼容旧接口的导出；实现已移到 `trackers/optical_flow.py` 和 `trackers/base.py` |
+| [trackers/](track_prediction/trackers) | `base.py`、`factory.py`、`optical_flow.py`、`cotracker.py`、`tapnext.py`、`yolo.py` | 统一点追踪与多车检测接口；共享选点和 RANSAC 落地点估计；按需加载模型依赖 |
 | [geometry.py](track_prediction/geometry.py) | `Scene`、`homography`、`project` | 检查点对、用 NumPy 求单应矩阵，判断像素点是否在标定凸包内 |
 | [motion.py](track_prediction/motion.py) | `Observation`、`MotionEstimator.update`、`State.predict` | 按车辆 ID 保存近期观测，分段、估速、匀速外推 |
 | [preview.py](track_prediction/preview.py) | `Preview.show`、`_road_view` | 原图叠加、俯视图反向采样、比例尺、历史轨迹、预测点和速度提示 |
 | [reports.py](track_prediction/reports.py) | `save_tracks`、`read_tracks`、`write_reports` | 读写像素轨迹，按车辆和连续段匹配未来观测，输出状态和预测表 |
+| [diagnostics.py](track_prediction/diagnostics.py) | `save_diagnostics`、`save_run_record` | 保存追踪诊断表与 `run.json` 运行记录 |
 
-**处理多辆车时要留意 ID。** `analyze` 可以处理交错排列的多个车辆 ID。视频入口每次只手选一辆车，默认 ID 为 `"1"`。当前预览也只维护一条历史轨迹。将两段手选结果直接拼接会造成 ID 冲突。
+**处理多辆车时要留意 ID。** `analyze` 可以处理交错排列的多个车辆 ID。手选点追踪器默认 ID 为 `"1"`；`--tracker yolo` 使用 ByteTrack 的数字 ID，可能输出多辆车。当前预览也只维护一条历史轨迹。将两段手选结果直接拼接会造成 ID 冲突，混用 YOLO 与手选结果时也要注意 ID 重复。
 
 ### 从像素到速度
 
@@ -186,7 +188,7 @@ flowchart TD
 
 现有 `scene.json` 没有保存原片名和参考帧时间。请在同目录记下这两项，稳像和复现时要用。
 
-### 三张 CSV 表
+### CSV 表与运行记录
 
 `tracks.csv` 是两个人约定的交接文件。每行代表某辆车在某一时刻的一个估计落地点。下例截自 [examples/tracks.csv](examples/tracks.csv)。
 
@@ -206,23 +208,25 @@ time_s,vehicle_id,u_px,v_px
 | --- | --- | --- |
 | `states.csv` | 标定区域内的一次观测 | `time_s, vehicle_id, segment` 标识时间、车和连续段。`x_m, y_m` 是路面位置，`vx_mps, vy_mps` 是速度分量，`speed_kmh` 是车速，`over_limit` 取 0 或 1 |
 | `forecasts.csv` | 某一时刻发出的一次指定时长的预测 | `time_s, vehicle_id, segment, horizon_s, target_s` 标识预测。`pred_x_m, pred_y_m` 是预测坐标，`observed_x_m, observed_y_m` 是随后观测，`error_m` 是二者的欧氏距离 |
+| `tracker_diagnostics.csv` | 追踪器的一次输出（包括落地点估计失败的帧） | `time_s, available_s, vehicle_id` 标识结果；`total_points, visible_points, inlier_points` 是点数和 RANSAC 内点数；`anchor_u_px, anchor_v_px` 是落地点；`latency_ms` 是模型调用耗时；`note` 是备注。窗口模型同一批帧共享一次调用的耗时和 `available_s` |
+| `run.json` | 一次 `track` 运行的元数据 | `tracker`、`tracker_info`、`device`、`video`、`start_s`、`duration_s`、`image_size`、`selection_box_xywh`、`vehicle_id`、`initial_points`、帧数、观测数和 `runtime` 依赖版本 |
 
-速度还算不出来时，对应速度列留空。没有速度或没有给阈值时，`over_limit` 留空。视频结尾经常缺少未来位置，这些行的误差留空，不计入平均值。对不同算法使用单独的输出目录，已有同名结果会被覆盖。
+速度还算不出来时，对应速度列留空。没有速度或没有给阈值时，`over_limit` 留空。视频结尾经常缺少未来位置，这些行的误差留空，不计入平均值。`tracker_diagnostics.csv` 里的 `available_s` 是生成结果时已看到的最新视频帧时间，可用来区分实时结果和使用了未来帧的离线结果。对不同算法使用单独的输出目录，已有同名结果会被覆盖。
 
 ## 跨电脑交接
 
 ### 哪些文件能从 Git 拿到
 
-代码、[依赖清单](pyproject.toml)、文档和 `examples/` 随仓库走。根据 [.gitignore](.gitignore)，`data/` 下除 [说明](data/README.md) 以外的文件、`outputs/`、`weights/`、`.venv/` 都留在本机。新电脑上重新建虚拟环境，模型权重从官方获取。**只克隆仓库拿不到实拍视频和这次拍摄的标定结果。**
+代码、[依赖清单](pyproject.toml)、文档和 `examples/` 随仓库走。根据 [.gitignore](.gitignore)，`data/` 下除 [说明](data/README.md) 以外的文件、`outputs/`、`weights/`、`.venv/` 都留在本机。新电脑上重新建虚拟环境，模型权重可运行 `scripts/setup_models.py` 从官方地址重新获取。**只克隆仓库拿不到实拍视频和这次拍摄的标定结果。**
 
 ### 第一次互传什么
 
 1. A 把原片、标出参照点的截图、选车时刻和初始框发给 B。第一次可以只截一段短片，两边都以这份短片的首帧为时间零点。若已标定，附上 `ground.json`、`scene.json` 和尺寸来源。
-2. B 在同一段视频上运行不同追踪器，每种方法单独保存 `tracks.csv`。同时记下原片名、图像尺寸、时间范围、选框 `(x,y,w,h)`、追踪器版本和权重。当前手选框没有自动保存，第一轮可手记，后续把它加入运行记录。
+2. B 在同一段视频上运行不同追踪器，每种方法单独保存 `tracks.csv`。每次 `track` 会把原片、选框、追踪器、权重、设备和依赖版本自动写入该次输出目录的 `run.json`，点数和 `available_s` 等细节写入 `tracker_diagnostics.csv`。
 3. A 收到轨迹后先核对画面尺寸、时间零点、车辆 ID 和坐标系。用同一份 `scene.json` 分别执行 `analyze`。想只复算速度和误差时，带上这两个文件即可。想检查漂移、重选点或回放时还要有原片。
 4. 两边对照同一辆车开始、中间和结束时的三个位置。若像素位置就偏了，先查裁剪和缩放。若像素位置正确、换成米后才偏，回看标定点和距离来源。
 
-推荐在共享文件夹中按机位、录像和方法分开存放。下面的 `notes.md` 为人工记录，模型目录待对应方法接入后再建。
+推荐在共享文件夹中按机位、录像和方法分开存放。下面的 `notes.md` 为人工记录，模型追踪结果可按方法建目录。
 
 ```text
 bridge01/clip01/
@@ -232,7 +236,8 @@ bridge01/clip01/
 ├── notes.md
 ├── optical_flow/tracks.csv
 ├── cotracker3/tracks.csv
-└── tapnext/tracks.csv
+├── tapnext/tracks.csv
+└── yolo/tracks.csv
 ```
 
 例如 A 把这个文件夹放在项目的 `data/bridge01/clip01/` 下，复算光流结果时就用下面这条命令。要换成其他方法，把输入和输出路径里的 `optical_flow` 一起换掉。
@@ -241,7 +246,7 @@ bridge01/clip01/
 .\.venv\Scripts\python.exe -m track_prediction analyze --scene data/bridge01/clip01/scene.json --tracks data/bridge01/clip01/optical_flow/tracks.csv --horizons 0.5 1 2 --limit 50 --out outputs/bridge01/clip01/optical_flow
 ```
 
-可以把下面几行复制到 `notes.md`。后续接入模型时再让程序自动记录。
+人工 `notes.md` 可以补充下面这些；自动记录见各输出目录的 `run.json` 和 `tracker_diagnostics.csv`。
 
 ```text
 原片文件名、宽 × 高、首帧时间基准
@@ -256,88 +261,86 @@ bridge01/clip01/
 
 ---
 
-从这里开始是待开发的内容。下面提到的新文件、参数和记录格式是协作建议，当前 CLI 还不能用 `--tracker` 切换模型。
+从这里开始是模型接入和图形/运动扩展内容。模型部分已经按 B1–B5 完成初版；图形与运动部分（稳像、卡尔曼滤波、匀加速预测、双视图回放和多车显示）仍待继续完善。
 
 ## 模型接入指南
 
-B 负责这一部分。我们直接加载官方训练好的权重，在本机做推理，无需自己标注训练集或重新训练。先用短视频确认特征点跟得上，再用道路视频看落地点是否稳定。
+B 负责这一部分。模型环境、追踪接口和三种模型适配器已经具备初版，可以直接用 `--tracker` 切换。所有模型都在本机加载官方权重推理，不需要自己标注或训练。先用短视频确认点和落地点稳定，再用道路视频看效果。
 
-### B1　准备环境和权重
+### 已经接入的追踪器
 
-1. 完成[快速开始](#快速开始)的基础和视频安装。记下 Python 版本、操作系统、显卡型号和驱动。先只装一套 PyTorch，两个点追踪器共用。
-2. 在 [PyTorch 安装页](https://pytorch.org/get-started/locally/) 按实际机器选系统和计算平台。下面给出 [PyTorch 官方版本表](https://pytorch.org/get-started/previous-versions/) 中 Windows + CUDA 12.8 的一种组合。另一台电脑按它自己的显卡和驱动选择。
-3. 模型源码建议克隆到项目的同级目录，避免把第三方仓库一起提交。下面用可编辑安装，便于核对当前使用的推理代码。若只做一个模型，先装对应仓库即可。
+| `--tracker` | 模型来源 | 计算方式 | 输出 |
+| --- | --- | --- | --- |
+| `optical_flow` | OpenCV LK 光流 + RANSAC | 逐帧，默认基线 | 手选单车的四列像素轨迹 |
+| `cotracker_online` | CoTracker3 在线权重 | 重叠滑窗，按 step 输出 | 手选单车，延迟约一个窗口 |
+| `cotracker_offline` | CoTracker3 离线权重 | 片段结束后一次推理 | 手选单车，需缓存所选片段 |
+| `tapnext` | BootsTAPNext 权重 | 逐帧递推内部状态 | 手选单车，无窗口延迟 |
+| `yolo` | YOLO11n + ByteTrack | 逐帧检测与 ID 关联 | 多车检测框底边中心轨迹 |
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cu128
-.\.venv\Scripts\python.exe -m pip install einops
-git clone https://github.com/facebookresearch/co-tracker.git ../co-tracker
-git clone https://github.com/google-deepmind/tapnet.git ../tapnet
-.\.venv\Scripts\python.exe -m pip install -e ../co-tracker
-.\.venv\Scripts\python.exe -m pip install -e "../tapnet[torch]"
-New-Item -ItemType Directory -Force weights/cotracker, weights/tapnext, weights/yolo
-```
+点追踪器都先用首帧选框内的角点作为查询点；落地点仍由同一套 RANSAC 相似变换（平移、旋转、统一缩放）从初始点估计。YOLO 目前是检测框底边中点基线，还没有逐车重新选点。
 
-[TAPNet 的安装清单](https://github.com/google-deepmind/tapnet/blob/main/pyproject.toml) 还会引入 JAX 相关依赖。项目计划调用其中的 PyTorch 实现。安装后记录两个仓库的提交号、实际安装的库版本、模型文件名及来源，方便在另一台电脑重建环境。
+### B1　环境和权重
 
-| 选择 | 权重放置位置 | 什么时候用 |
-| --- | --- | --- |
-| [CoTracker3 在线权重](https://huggingface.co/facebook/cotracker3/resolve/main/scaled_online.pth) | `weights/cotracker/scaled_online.pth` | 按重叠窗口处理，记录窗口结束时刻 |
-| [CoTracker3 离线权重](https://huggingface.co/facebook/cotracker3/resolve/main/scaled_offline.pth) | `weights/cotracker/scaled_offline.pth` | 先看整段轨迹质量，单独报告离线结果 |
-| [BootsTAPNext 官方权重](https://storage.googleapis.com/dm-tapnet/tapnext/bootstapnext_ckpt.npz) | `weights/tapnext/bootstapnext_ckpt.npz` | 项目中 TAPNext 的首选配置，逐帧递推 |
-
-上面的目录按手动下载安排。CoTracker3 也可以用 [官方 Torch Hub 入口](https://github.com/facebookresearch/co-tracker/blob/main/hubconf.py) 加载，默认缓存位置与手动下载目录不同。两种方式选一种即可。
-
-### B2　先改追踪器接口
-
-现有 `VehicleTracker.update(frame) -> Observation` 假定一帧进来就有一条结果。接入窗口模型后，刚开始可能没有结果，下一次却返回多帧。加入多车后，同一帧还会有多条观测。
-
-1. 保留 `OpticalFlowTracker` 作为基线。从 `tracking.py` 提取选点和落地点更新函数，让不同方法尽量复用同一组初始点与几何规则。
-2. 建议新增 `track_prediction/trackers/`，在 `base.py` 定义公共接口，在 `cotracker.py`、`tapnext.py` 写各自的适配代码。由 `factory.py` 根据配置创建追踪器，按需导入模型依赖。
-3. 让 `push(frame)` 返回零到多条带时间的结果，片尾通过 `flush()` 处理最后一个不完整窗口。每条结果保留原帧时间 `time_s`、生成它时看到的最新视频时间 `available_s`、特征点位置和可见性。计算耗时另记，避免与视频时间混用。
-4. 过滤不可见点和离群点，沿用基线的相似变换更新初始落地点。可靠点不够时跳过该帧或结束轨迹。把可见性、有效点数和 `available_s` 单独留在诊断记录中，继续导出四列 `tracks.csv`。
-5. 在 `cli.py` 增加追踪器、权重路径和设备选项，在 `pipeline.py` 替换写死的光流构造。预览按原帧时间匹配结果，必要时缓存画面。先让光流走通新接口，确保原来的三条命令仍能独立使用。
-
-### B3　接入 CoTracker3
-
-先看 [官方用法](https://github.com/facebookresearch/co-tracker) 和 [预测器源码](https://github.com/facebookresearch/co-tracker/blob/main/cotracker/predictor.py)。选一辆轮廓清楚的车，保存初始框和框内特征点。先用几秒短片，等点和车身对齐后再延长。
-
-1. 从 `Frame.bgr` 取画面，转换成 RGB 浮点张量，保留 0～255 的像素范围。按 `[B,T,3,H,W]` 排列，单段视频 B 为 1。显存紧张时裁出一段能覆盖车辆运动的固定区域，记录裁剪原点和缩放比例。
-2. 组装 `[B,N,3]` 查询点，每个点按 `(t,x,y)` 排列。t 是输入片段里的帧序号，例如从原片第 5 秒开始选车，所选首帧的 t 仍是 0。另保留帧序号与视频时间戳的对应表。
-3. 用 `CoTrackerPredictor` 配离线权重确认点位和可见性，再用 `CoTrackerOnlinePredictor` 配在线权重。模型设为 `eval()`，在 `torch.inference_mode()` 中运行。单次推理只加载需要的版本。
-4. 在线版每段视频先用 `is_first_step=True` 和查询点初始化，这次调用没有轨迹输出。按模型的 `step` 滑动，每次输入最多 `2 × step` 帧。按帧序号去重，片尾只保留真实存在的帧。
-5. 把输出点还原到原图，叠回首帧、中间帧和最后一帧。确认点没有整体偏移，转弯、遮挡后没有大批落到背景上。导出独立的像素轨迹和窗口时间记录。
-
-### B4　接入 TAPNext
-
-参考 [DeepMind 的 PyTorch 示例](https://github.com/google-deepmind/tapnet/blob/main/colabs/torch_tapnext_demo.ipynb)、[模型实现](https://github.com/google-deepmind/tapnet/blob/main/tapnet/tapnext/tapnext_torch.py) 和 [数据预处理](https://github.com/google-deepmind/tapnet/blob/main/tapnet/tapvid/evaluation_datasets.py)。
-
-1. 通过 `tapnet.tapnext.tapnext_torch.TAPNext` 创建 `image_size=(256,256)` 的模型。调用 `tapnext_torch_utils.restore_model_from_jax_checkpoint` 读入 `bootstapnext_ckpt.npz`，再移到所选设备并开启推理模式。
-2. 复用 B3 的初始点。先把图像转成 RGB，缩放到模型输入尺寸，按 `pixel / 127.5 − 1` 归一化为浮点数。逐帧输入形状为 `[1,1,256,256,3]`。
-3. 查询点按 `(t,y,x)` 排列。首帧传 `query_points`，保存返回的 `tracking_state`。之后每帧把上次的结果传给 `state`，同步更新状态。开始新视频或重新选车时重置。
-4. 按官方示例处理可见性，先用 `visible_logits > 0`。交换每个返回点的两个坐标分量，把 `(y,x)` 转回 `(x,y)`，再还原裁剪和缩放。复用 B2 的落地点估计和 CSV 输出。
-5. 挑一个横纵坐标差别很大的点检查转换。例如原图点 `(840,210)`，画回原片时应仍在原车身附近。若跑到 `(210,840)` 附近，先检查轴顺序。
-
-| 容易写反的地方 | CoTracker3 | BootsTAPNext |
-| --- | --- | --- |
-| RGB 张量顺序 | `B,T,3,H,W` | `B,T,H,W,3` |
-| 浮点像素范围 | 0 到 255 | −1 到 1 |
-| 查询点 | `t,x,y` | `t,y,x` |
-| 何时拿到结果 | 离线整段或在线重叠窗口 | 第一帧初始化，之后按帧更新状态 |
-
-### B5　让新车自动加入
-
-先把两种点追踪器在同一辆车上跑通，再接入车辆检测。这样看到漂移时，容易分辨问题出在选框、跟点还是身份关联。
+本机在 Windows、Python 3.11.9、NVIDIA GeForce RTX 4060 Laptop GPU（驱动 560.94）上验证过。新建虚拟环境后，在项目根目录运行：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install ultralytics
+python -m venv .venv
+.\.venv\Scripts\python.exe scripts\setup_models.py
 ```
 
-1. 按 [YOLO 检测用法](https://docs.ultralytics.com/modes/predict/) 选一份带车辆类别的预训练权重。先画框，核对 `boxes.xyxy`、`boxes.cls` 和 `boxes.conf`。按类别名筛选要研究的小汽车、卡车和公交车。
-2. 按 [多目标追踪用法](https://docs.ultralytics.com/modes/track/) 指定 `tracker="bytetrack.yaml"`。逐帧传入同一段连续视频时用 `persist=True`，从 `boxes.id` 读取轨迹编号。处理空检测、未分配 ID 和新视频切换。
-3. 先单独保存一组“检测框底边中心”的轨迹。新 ID 出现时再给它选点，以车辆 ID 保存初始框、点集、落地点、上次有效时间和追踪状态。
-4. 定期用检测框检查点集是否漂到车外。遮挡时保留短时失联状态，重现后核对位置与 ID，再决定是否重选点。无法确认身份时分开记录两段。第一版可以逐车处理已截好的片段，再考虑同时跟踪多辆车。
-5. 找一段两车交错的视频，逐帧检查有无 ID 对调、同车重复编号或离场后仍在报速度。给 A 留下发生问题的时间段，方便双视图回看。
+脚本会安装项目和视频依赖（`numpy`、`opencv-python`、`av`）、PyTorch（默认 `torch==2.11.0`、`torchvision==0.26.0`，CUDA 12.8 轮子）、`einops`、`ultralytics` 和 `lap`，把 [co-tracker](https://github.com/facebookresearch/co-tracker) 和 [tapnet](https://github.com/google-deepmind/tapnet) 克隆到项目同级目录并按锁定提交安装，然后下载并校验权重。
+
+| 权重放置位置 | 什么时候用 | 来源 |
+| --- | --- | --- |
+| `weights/cotracker/scaled_online.pth` | `cotracker_online` | [CoTracker3 在线权重](https://huggingface.co/facebook/cotracker3/resolve/main/scaled_online.pth)，脚本优先尝试 hf-mirror |
+| `weights/cotracker/scaled_offline.pth` | `cotracker_offline` | [CoTracker3 离线权重](https://huggingface.co/facebook/cotracker3/resolve/main/scaled_offline.pth) |
+| `weights/tapnext/bootstapnext_ckpt.npz` | `tapnext` | [BootsTAPNext 官方权重](https://storage.googleapis.com/dm-tapnet/tapnext/bootstapnext_ckpt.npz) |
+| `weights/yolo/yolo11n.pt` | `yolo` | [Ultralytics v8.4.0](https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo11n.pt) |
+
+脚本可选参数：`--torch-index-url` 用于换成其他 CUDA 版本的 PyTorch 轮子索引，`--skip-torch` / `--skip-weights` 跳过对应步骤，`--repos-dir` 改变模型源码目录。另一台电脑请按自己的显卡和驱动选择 PyTorch 索引。只做光流或 `analyze` 不需要这些模型依赖。`weights/` 和两个模型仓库都留在本机，不进 Git；换电脑后重新运行脚本即可。
+
+本机验证过的组合：Python 3.11.9、numpy 2.4.6、opencv-python 5.1.0.95、av 18.1.1、torch 2.11.0+cu128、torchvision 0.26.0+cu128、einops 0.8.2、ultralytics 8.4.250、lap 0.5.14；co-tracker 提交 `82e02e8`、tapnet 提交 `ceedd60`。每次 `track` 也会把权重、设备、选框和依赖版本写进输出的 `run.json`。
+
+### B2　追踪器接口和运行记录
+
+旧接口 `VehicleTracker.update(frame) -> Observation` 保留在 `tracking.py` 作为兼容入口；共享协议和实现放在 `track_prediction/trackers/`：
+
+1. `base.py` 定义 `push(frame)` / `flush()` 和共享选点、RANSAC 落地点估计。`push` 可以返回零到多条结果。
+2. 每条结果记录原帧时间 `time_s`、生成它时看到的最新视频时间 `available_s`、点位、可见性和内点数。模型调用耗时记在 `latency_s`，不与视频时间混用。
+3. `factory.py` 按 `--tracker` 懒加载对应实现；`--weights` 省略时使用上表默认路径，`--device` 默认 `auto`，支持 `cpu`、`cuda`、`cuda:0`。
+4. `tracks.csv` 仍保持四列 `time_s,vehicle_id,u_px,v_px`。每次运行另存 `tracker_diagnostics.csv`（可见点数、内点数、落地点、`available_s`、耗时和备注）与 `run.json`（追踪器、权重、设备、视频、选框、尺寸和依赖版本）。字段见[数据格式](#数据格式)。
+5. 光流、在线 CoTracker3 和 TAPNext 在结果可用时更新预览；离线 CoTracker3 在 `flush()` 后按原帧时间重新读一遍视频回放。YOLO 一帧可能输出多辆车，当前 `Preview` 每帧只显示其中一辆，多车显示留给图形部分。
+
+### B3　CoTracker3
+
+查询点是首帧选框内最多 120 个角点。送入模型前把长边缩到不超过 512 像素并记录缩放关系，输出再换回原图像素。在线模式按模型 `step`（当前权重为 8 帧）输出已经能看到的帧，片尾通过 `flush()` 补齐；离线模式会缓存整个所选片段后一次推理，因此占用随片段长度增长。模型在 `eval()` 和 `torch.inference_mode()` 中运行，在线和离线各自只加载对应权重。
+
+```powershell
+.\.venv\Scripts\python.exe -m track_prediction track --video data/bridge01/road.mp4 --start 5 --duration 12 --tracker cotracker_online --out outputs/car01_cotracker_online
+.\.venv\Scripts\python.exe -m track_prediction track --video data/bridge01/road.mp4 --start 5 --duration 12 --tracker cotracker_offline --out outputs/car01_cotracker_offline
+```
+
+接口和点位已在合成短片上检查。实拍时仍要对比两种模式的漂移、遮挡恢复、延迟和显存，并留意窗口结果按帧去重。
+
+### B4　TAPNext
+
+`tapnext` 把画面缩放到 256×256，按 `pixel / 127.5 - 1` 归一化。首帧传入选框内角点和 `query_points`，之后每帧传入上一帧返回的 `tracking_state` 递推；适配器按 `visible_logits > 0` 判定可见点，并把模型输出的 `(y, x)` 交换、缩放回原图像素。
+
+```powershell
+.\.venv\Scripts\python.exe -m track_prediction track --video data/bridge01/road.mp4 --start 5 --duration 12 --tracker tapnext --out outputs/car01_tapnext
+```
+
+新视频或新追踪器实例会从首帧重新初始化，不需要手动清状态。
+
+### B5　YOLO + ByteTrack
+
+`yolo` 不需要先选框，默认使用 `yolo11n.pt`，筛选 COCO 的 car、bus、truck 三类，通过 Ultralytics 的 ByteTrack（`bytetrack.yaml`、`persist=True`）保留车辆 ID。每个 ID 的落地点暂时取检测框底边中点，多辆车写在同一份 `tracks.csv` 中，按 `vehicle_id` 区分。
+
+```powershell
+.\.venv\Scripts\python.exe -m track_prediction track --video data/bridge01/road.mp4 --start 5 --duration 12 --tracker yolo --out outputs/car01_yolo
+```
+
+当前仍是 B5 第一步的检测框基线：还没有给每辆新车自动选车身点、遮挡后逐车恢复，也没有处理 ID 对调或重用时的人工分段。下一步是在检测框内复用点追踪器来改进入地点；多车预览显示也仍待图形部分完成。
 
 ## 图形与运动部分怎么做
 
@@ -411,10 +414,12 @@ A 可以用示例轨迹先做 A2、A4、A5。等实拍视频到了再确定稳�
 | 现象 | 优先检查 |
 | --- | --- |
 | 另一台电脑缺 `cv2` 或 `av` | 用运行程序的同一个解释器安装 `".[video]"`。视频交互需要支持窗口的 OpenCV |
-| `--tracker` 无法识别 | 当前只支持光流，B2 的模型选择参数仍待实现 |
+| `--tracker` 无法识别 | 可选 `optical_flow`、`cotracker_online`、`cotracker_offline`、`tapnext`、`yolo`。模型追踪缺依赖或权重时，先运行 `scripts/setup_models.py` 或检查 `weights/` |
 | 框选后很快丢失目标 | 改选更清晰的起始帧，收紧车框避开背景，检查车身是否有足够角点 |
 | 有 `tracks.csv`，却没有可分析的观测 | 检查标定凸包、原片分辨率、裁剪偏移和坐标顺序。`track` 会先保存像素轨迹 |
 | 速度列一直为空 | 检查同一个 ID 是否连续出现，时间单位是否为秒，是否反复出界或间隔超过 0.35 秒 |
 | 速度平稳却整体偏大或偏小 | 核对米与厘米、道路尺寸、视频是否变速，以及落地点是否跟到车身高处 |
 | 2 秒预测没有误差值 | 查看该车在同一段中是否还有至少 2 秒后续观测，或先比较 0.5 秒预测 |
 | 两台电脑的结果对不上 | 先核对同一帧的时间、ID 和像素，再看标定和模型版本。检查是否重复做了稳像 |
+| 模型推理显存或内存不足 | 缩短 `--duration`；先试 `cotracker_online` 或 `tapnext`。离线 CoTracker3 会缓存所选片段，更适合短片段 |
+| 预览只显示一辆车 | YOLO 会在 `tracks.csv` 中输出多车轨迹，但当前 `Preview` 每帧只画一辆；多车显示由图形部分继续完善 |
