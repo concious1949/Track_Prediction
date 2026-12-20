@@ -77,10 +77,14 @@ class Scene:
     image_size: tuple[int, int]
     image_points: np.ndarray
     ground_m: np.ndarray
+    reference_s: float | None = None
+    scale_note: str | None = None
     h: np.ndarray = field(init=False, repr=False)
     hull: np.ndarray = field(init=False, repr=False)
 
     def __post_init__(self):
+        if self.reference_s is not None and (not np.isfinite(self.reference_s) or self.reference_s < 0):
+            raise ValueError("标定帧时间必须是非负有限值。")
         self.image_size = tuple(self.image_size)
         self.image_points = points(self.image_points)
         self.ground_m = points(self.ground_m)
@@ -103,7 +107,8 @@ class Scene:
     @classmethod
     def load(cls, path: Path):
         data = json.loads(path.read_text(encoding="utf-8-sig"))
-        return cls(data["image_size"], data["image_points"], data["ground_m"])
+        return cls(data["image_size"], data["image_points"], data["ground_m"],
+                   data.get("reference_s"), data.get("scale_note"))
 
     def save(self, path: Path):
         data = {
@@ -111,5 +116,9 @@ class Scene:
             "image_points": self.image_points.tolist(),
             "ground_m": self.ground_m.tolist(),
         }
+        if self.reference_s is not None:
+            data["reference_s"] = self.reference_s
+        if self.scale_note:
+            data["scale_note"] = self.scale_note
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

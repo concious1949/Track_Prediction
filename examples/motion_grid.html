@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>短时轨迹预测 · 16 组实拍对照</title>
+<style>
+:root{color-scheme:light;--ink:#142f3e;--muted:#546978;--edge:#d7e1e5;--teal:#006859}
+*{box-sizing:border-box}
+body{font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;margin:0;background:#f2f5f6;color:var(--ink);font-variant-numeric:tabular-nums}
+main,header>div{width:min(1100px,94%);margin:auto}
+header{background:#102e3a;color:#f8ffff;padding:28px 0 26px;border-top:5px solid #3dd6b1}
+header small{color:#8fe5d3;font-weight:600;letter-spacing:.09em}
+h1,h2,p{margin:0}
+h1{font-size:clamp(24px,3.6vw,34px);letter-spacing:.02em}
+h2{font-size:20px}
+header p{color:#d0e2e8}
+section{margin:20px auto;padding:clamp(15px,2.5vw,28px);border-radius:16px;border:1px solid var(--edge);background:white}
+.row,nav,.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.row{justify-content:space-between}
+.controls{gap:8px}
+select,button,input{font:inherit;cursor:pointer;color:inherit;accent-color:var(--teal)}
+select{border:1px solid #b5c7ce;background:#fff;border-radius:7px;padding:5px 8px}
+button{border:none}
+button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #cc6300;outline-offset:2px}
+.note,footer{color:var(--muted);font-size:14px;margin-top:8px}
+.scroll{overflow:auto;margin:12px 0 6px}
+table{border-spacing:5px;width:100%;min-width:660px;font-size:14px}
+th{text-align:center;font-weight:600;padding:5px}
+th:first-child{text-align:left}
+td{padding:0;text-align:center}
+td button{display:block;width:100%;border-radius:8px;padding:12px 4px;font-weight:600;font-size:18px;position:relative}
+button[aria-pressed=true]{box-shadow:inset 0 0 0 3px #0a7161}
+button.best{background:#006859!important;color:white}
+button.best[aria-pressed=true]{box-shadow:inset 0 0 0 3px #003f39,inset 0 0 0 5px white}
+.callout{border-left:4px solid #158670;padding:10px 14px;background:#f0f9f6;margin:12px 0}
+.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin:12px 0 5px}
+.chips div{padding:10px;background:#f4f7fa;border-top:4px solid var(--c);border-radius:6px}
+.chips span{display:block;font-size:13px;color:var(--muted)}
+.chips strong{font-size:18px}
+svg{display:block;width:100%;height:auto;min-width:530px}
+input{flex:1;min-width:130px;margin:0}
+a{color:var(--teal);font-weight:600;text-underline-offset:4px}
+nav{margin-top:15px;gap:8px 18px}
+footer{margin-bottom:30px;overflow-wrap:anywhere}
+@media(max-width:650px){.chips{grid-template-columns:repeat(2,1fr)}.controls{font-size:14px}section{margin:14px 0}h2{font-size:18px}}
+</style>
+</head>
+<body>
+<header><div>
+<small>道路运动分析　/　实拍实验</small>
+<h1>短时轨迹预测 · 16 组对照</h1>
+<p id="meta"></p>
+</div></header>
+<main>
+<section>
+<div class="row">
+<h2>预测终点离观测位置有多远？</h2>
+<div class="controls">
+<select aria-label="预测时长" id="h"></select>
+<select aria-label="道路" id="zone"></select>
+<select aria-label="统计指标" id="metric">
+<option value="mean_m">平均偏差</option><option value="median_m">中位数</option>
+<option value="p90_m">第 90 百分位</option><option value="per_id_m">每车等权平均</option>
+</select>
+</div></div>
+<p class="note" id="count"></p>
+<div class="scroll"><table id="matrix" aria-label="各组终点偏差（米）"></table></div>
+<p class="note">单位为米，数值越小越好。深绿色标出最低值。点选任一格，在下方查看这套追踪器的速度曲线和逐车偏差。</p>
+<p id="summary" class="callout" aria-live="polite"></p>
+<p id="spread" class="note"></p>
+</section>
+
+<section id="detail">
+<div class="row"><h2 id="heading"></h2>
+<select id="car" aria-label="车辆编号和路段"></select></div>
+<p class="note">曲线显示这辆车在 16 组都有读数的时刻的估计车速（km/h）。缺帧或轨迹中断时断开连线。竖线标出发出预测的时刻。</p>
+<div class="scroll"><svg id="plot" role="img" aria-label="四种运动估计的车速随原片时间变化" viewBox="0 0 960 228"></svg></div>
+<div class="row"><label for="instant">预测起点</label><input id="instant" type="range" min="0" value="0" step="1"><output id="time" for="instant"></output></div>
+<div class="chips" id="values"></div>
+<p class="note" id="steps"></p>
+<nav><a id="states">查看所选组合的逐帧状态</a><a id="forecasts">查看所选组合的原始预测</a></nav>
+</section>
+
+<section>
+<h2>怎样读这组数据</h2>
+<p class="note" id="method"></p>
+<p class="note">每个预测时长分别取交集。16 组必须在同一编号、路段、起点和目标时刻都有记录，且各自的轨迹连续。默认平均值让每次预测占相同权重，切到“每车等权平均”后，先在同一编号内求平均，再对编号求平均。</p>
+<p class="note">终点参照来自目标帧中检测框底边中心的路面投影。检测框也用于落地点纠偏，路面尺度尚未实测。偏差反映预测与后续观测的吻合程度，无法据此判断真实车速误差。原始预测文件里的 error_m 则使用每组自己的后续观测。</p>
+<nav><a href="summary.csv">结果汇总</a><a href="paired.csv">逐次配对偏差</a><a href="by_vehicle.csv">逐车统计</a><a href="stability.csv">速度变化</a><a href="speeds.csv">共同速度读数</a><a href="ranges.csv">组间差距</a><a href="experiment.json">实验信息</a></nav>
+</section>
+<footer id="file"></footer>
+</main>
+<script type="application/json" id="payload">{{data}}</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const d=JSON.parse($("payload").textContent);
+const trackers=Object.keys(d.trackers), models=Object.keys(d.models);
+const roads={all:"两路合计",calibrated:"左侧道路",main:"右侧主路"};
+const colors=["#047566","#2a62bf","#cf560d","#8244a9"];
+const fmt=x=>x.toFixed(3);
+const key=r=>r.vehicle_id+"|"+r.zone;
+function options(el,choices){
+  const previous=el.value;
+  el.replaceChildren(...choices.map(([k,v])=>new Option(v,k)));
+  if(choices.some(([k])=>String(k)===previous)) el.value=previous;
+}
+$("meta").textContent=d.frames.toLocaleString("zh-CN")+" 帧　·　末帧 "+d.last_s.toFixed(2)+" 秒　·　4 种追踪器 × 4 种运动估计";
+$("file").textContent="原片　"+d.file;
+$("method").textContent="沿用两套道路标定和已经稳像的轨迹。四组匀速基线的状态、预测文件均与原始输出逐字节一致。"+
+    (d.excluded.length?"汇总时排除编号 "+d.excluded.join("、")+"。":"");
+options($("h"),[...new Set(d.summary.map(r=>r.horizon_s))].map(h=>[h,"预测 "+h+" 秒"]));
+let tracker="lk", model="cv", rows, points;
+function render(){
+  const h=+$("h").value, metric=$("metric").value;
+  const all=d.summary.filter(r=>r.horizon_s===h);
+  options($("zone"),Object.entries(roads).filter(([k])=>all.some(r=>r.zone===k)));
+  const zone=$("zone").value;
+  const grid=all.filter(r=>r.zone===zone);
+  const available=all.filter(r=>r.zone!=="all" && r.tracker==="lk" && r.model==="cv");
+  const low=Math.min(...grid.map(r=>r[metric])), high=Math.max(...grid.map(r=>r[metric]));
+  $("count").textContent=grid[0].n+" 次共同预测，涉及 "+grid[0].ids+" 个车辆编号。"+
+    (zone==="all"?available.map(r=>roads[r.zone]+" "+r.n+" 次").join("，")+"。":"")+
+    (grid[0].ids<5?"可用车辆较少，排名仅供参考。":"");
+  const table=$("matrix");
+  table.replaceChildren();
+  const head=table.createTHead().insertRow(), body=table.createTBody();
+  for(const label of ["追踪器",...Object.values(d.models)]) {
+    const th=document.createElement("th"); th.scope="col"; th.textContent=label; head.append(th);
+  }
+  for(const t of trackers){
+    const tr=body.insertRow(), th=document.createElement("th");
+    th.scope="row"; th.textContent=d.trackers[t]; tr.append(th);
+    for(const m of models){
+      const v=grid.find(r=>r.tracker===t&&r.model===m)[metric];
+      const b=document.createElement("button");
+      b.textContent=fmt(v);
+      b.setAttribute("aria-label",d.trackers[t]+" "+d.models[m]+" "+v.toFixed(5)+" 米");
+      b.setAttribute("aria-pressed",t===tracker&&m===model);
+      b.style.background="hsl(165 43% "+(85+12*(v-low)/(high-low||1))+"%)";
+      if(v===low)b.className="best";
+      b.onclick=()=>{tracker=t;model=m;render();$("detail").scrollIntoView({block:"nearest"})};
+      tr.insertCell().append(b);
+    }
+  }
+  const winners=grid.filter(r=>r[metric]===low).map(r=>d.trackers[r.tracker]+" · "+d.models[r.model]);
+  $("summary").textContent=$("metric").selectedOptions[0].text+"最低的组合为 "+winners.join("、")+"（"+low.toFixed(4)+" 米）。";
+  const [total,cv]=["all","cv_only"].map(m=>d.ranges.find(r=>r.horizon_s===h&&r.zone===zone&&r.models===m));
+  $("spread").textContent=metric==="mean_m"?
+    "对每行取最大值减最小值，再求平均，切换运动估计的平均差距为 "+fmt(total.motion_range_m)+" 米。按列同样计算，切换追踪器的平均差距为 "+fmt(total.tracker_range_m)+" 米。只看两种匀速方案时，两者分别为 "+fmt(cv.motion_range_m)+" 米和 "+fmt(cv.tracker_range_m)+" 米。":"";
+  const cars=d.cars.filter(r=>r.horizon_s===h&&r.tracker===tracker&&r.model===model&&(zone==="all"||r.zone===zone));
+  cars.sort((a,b)=>b.n-a.n);
+  options($("car"),cars.map(c=>[key(c),"#"+c.vehicle_id+" · "+roads[c.zone]+" · "+c.n+" 次"]));
+  $("heading").textContent=d.trackers[tracker]+" · 同车速度与预测偏差";
+  $("states").href=tracker+"/"+model+"/states.csv";
+  $("forecasts").href=tracker+"/"+model+"/forecasts.csv";
+  const stat=d.stability.find(r=>r.case===tracker+"_"+model);
+  $("steps").textContent=stat.adjacent?"全片两路共 "+stat.adjacent+" 对连续读数。所选组合（"+d.trackers[tracker]+" · "+d.models[model]+"）的相邻帧速度变化绝对值平均为 "+fmt(stat.mean_step_kmh)+" km/h，其中也包含车辆自身的加减速。":"没有可比较的相邻帧。";
+  selectCar();
+}
+function selectCar(){
+  const id=$("car").value;
+  rows=d.speeds.filter(r=>key(r)===id);
+  points=d.errors.filter(r=>key(r)===id&&r.horizon_s===+$("h").value);
+  const s=$("instant");
+  const previous=s.dataset.key===id?s.value:0;
+  s.dataset.key=id;
+  s.max=points.length-1;
+  s.value=Math.min(+previous,points.length-1);
+  s.disabled=points.length===1;
+  const t0=rows[0].time_s, t1=rows[rows.length-1].time_s;
+  const values=rows.flatMap(r=>models.map(m=>r[tracker+"_"+m]));
+  const lo=Math.max(0,Math.floor(Math.min(...values))-1), hi=Math.ceil(Math.max(...values))+1;
+  const x=t=>t1===t0?495:60+(t-t0)*870/(t1-t0),y=v=>190-(v-lo)*165/(hi-lo);
+  let svg='<g fill="#526474" stroke="none" font-size="14">';
+  for(let i=0;i<=4;i++){
+    const v=lo+(hi-lo)*i/4;
+    svg+='<path d="M60 '+y(v)+'H930" stroke="#dce5eb"/><text x="49" y="'+(y(v)+5)+'" text-anchor="end">'+v.toFixed(1)+'</text>';
+    if(t1!==t0||i===0){
+      const t=t0+(t1-t0)*i/4;
+      svg+='<text x="'+x(t)+'" y="216" text-anchor="middle">'+t.toFixed(2)+' s</text>';
+    }
+  }
+  svg+='</g>';
+  models.forEach((m,i)=>{
+    const path=rows.map(r=>(r.continuous?"L":"M")+x(r.time_s)+","+y(r[tracker+"_"+m])).join(" ");
+    svg+='<path d="'+path+'" fill="none" stroke="'+colors[i]+'" stroke-width="2.6" stroke-linejoin="round"/>';
+    for(const r of rows)svg+='<circle cx="'+x(r.time_s)+'" cy="'+y(r[tracker+"_"+m])+'" r="1.85" fill="'+colors[i]+'"/>';
+  });
+  $("plot").innerHTML=svg+'<line id="line" y1="15" y2="191" stroke="#142f3e" stroke-width="1.7" stroke-dasharray="4 3"/>';
+  $("instant").oninput=()=>{
+    const p=points[+s.value], r=rows.find(r=>r.time_s===p.time_s);
+    $("time").textContent=p.time_s.toFixed(3)+" → "+p.target_s.toFixed(3)+" 秒";
+    for(const a of ["x1","x2"])$("line").setAttribute(a,x(p.time_s));
+    $("values").replaceChildren(...models.map((m,i)=>{
+      const field=tracker+"_"+m, box=document.createElement("div");
+      box.style.setProperty("--c",colors[i]);
+      const title=document.createElement("b"), short=document.createElement("strong"), speed=document.createElement("span");
+      title.textContent=d.models[m];
+      short.textContent="偏差 "+fmt(p[field+"_m"])+" 米";
+      speed.textContent="起点车速 "+r[field].toFixed(2)+" km/h";
+      box.append(title,document.createElement("br"),short,speed);
+      return box;
+    }));
+  };
+  s.oninput();
+}
+for(const id of ["metric","h","zone"])$(id).onchange=render;
+$("car").onchange=selectCar;
+render();
+</script>
+</body>
+</html>

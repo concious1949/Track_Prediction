@@ -18,3 +18,6 @@ track-prediction = "track_prediction.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["track_prediction*"]
+
+[tool.setuptools.package-data]
+track_prediction = ["player/*.html", "player/*.css", "player/*.js"]

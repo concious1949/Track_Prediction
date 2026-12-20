@@ -50,22 +50,29 @@ def write_reports(folder: Path, states: list[State], horizons, limit_kmh):
         raise ValueError("没有位于标定范围内的观测，请检查场景、车辆位置与原图尺寸。")
     folder.mkdir(parents=True, exist_ok=True)
     segments = defaultdict(list)
+    include_zone = any(s.zone for s in states)
+    suffix = ["zone"] if include_zone else []
     with (folder / "states.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(["time_s", "vehicle_id", "segment", "x_m", "y_m",
-                         "vx_mps", "vy_mps", "speed_kmh", "over_limit"])
+                         "vx_mps", "vy_mps", "speed_kmh", "over_limit",
+                         "ax_mps2", "ay_mps2", "filtered_x_m", "filtered_y_m", *suffix])
         for s in states:
             obs, speed = s.observation, s.speed_kmh
             segments[obs.vehicle_id, s.segment].append(s)
-            over = None if speed is None or limit_kmh is None else int(speed > limit_kmh)
+            over = s.is_over_limit(limit_kmh)
             vel = (None, None) if s.velocity_mps is None else s.velocity_mps
-            writer.writerow([obs.time_s, obs.vehicle_id, s.segment, *s.xy_m, *vel, speed, over])
+            acc = (None, None) if s.acceleration_mps2 is None else s.acceleration_mps2
+            filtered = (None, None) if s.filtered_xy_m is None else s.filtered_xy_m
+            writer.writerow([obs.time_s, obs.vehicle_id, s.segment, *s.xy_m, *vel, speed,
+                             None if over is None else int(over), *acc, *filtered,
+                             *([s.zone] if include_zone else [])])
 
     errors = defaultdict(list)
     with (folder / "forecasts.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(["time_s", "vehicle_id", "segment", "horizon_s", "target_s",
-                         "pred_x_m", "pred_y_m", "observed_x_m", "observed_y_m", "error_m"])
+                         "pred_x_m", "pred_y_m", "observed_x_m", "observed_y_m", "error_m", *suffix])
         for (key, number), segment in segments.items():
             times = [s.observation.time_s for s in segment]
             for t, s in zip(times, segment):
@@ -80,7 +87,8 @@ def write_reports(folder: Path, states: list[State], horizons, limit_kmh):
                         error = float(np.linalg.norm(pred - observed))
                         errors[horizon].append(error)
                     ref = (None, None) if observed is None else observed
-                    writer.writerow([t, key, number, horizon, target, *pred, *ref, error])
+                    writer.writerow([t, key, number, horizon, target, *pred, *ref, error,
+                                     *([s.zone] if include_zone else [])])
 
     print(f"已保存 {len(states)} 条路面观测，输出目录 {folder}")
     for horizon in horizons:

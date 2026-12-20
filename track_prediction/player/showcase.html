@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>车辆测速与轨迹预测 · 鳌山卫</title>
+<style>{{style}}</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="brand">
+      <svg width="35" height="35" viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#163837"/>
+        <path d="M7 26Q9 14 17 10M16 27Q17 19 24 14M25 27L29 19" stroke="#58e3c9" fill="none" stroke-width="3.3" stroke-linecap="round"/><circle cx="26" cy="9" r="3.2" fill="#ffc977"/>
+      </svg>
+      <h1>车辆测速与轨迹预测</h1>
+    </div>
+    <nav aria-label="展示视图">
+      <button id="showReplay" aria-pressed="true"><i data-icon="screen"></i>轨迹回放</button>
+      <button id="showResults" aria-pressed="false"><i data-icon="bars"></i>实验总览</button>
+    </nav>
+    <div class="tools">
+      <span class="place"><i data-icon="pin"></i>青岛 · 鳌山卫站</span>
+      <button id="help" title="实验说明与快捷键" aria-label="实验说明与快捷键"><i data-icon="info"></i></button>
+      <button id="full" title="全屏展示" aria-label="全屏展示"><i data-icon="expand"></i></button>
+    </div>
+  </div>
+</header>
+<main>
+<div id="replay">
+  <div class="left">
+    <section class="player">
+      <div class="line playerHead">
+        <h2><span class="signal"></span>多车回放</h2>
+        <div class="clips" aria-label="示例片段">
+          <button id="busy">多车同框</button>
+          <button id="noise">加速度波动</button>
+          <button id="long">2 秒预测</button>
+        </div>
+      </div>
+      <div id="stage">
+        <video id="movie" muted playsinline preload="auto" tabindex="-1"></video>
+        <canvas id="overlay" aria-label="相机与双路俯视图，可点击车辆选中"></canvas>
+        <div class="cameraTag" id="cameraTag"></div>
+        <div id="loading">正在载入原片和俯视图…</div>
+      </div>
+      <div class="transport">
+        <div class="line key">
+          <div class="legend"><span><b class="solid"></b>历史轨迹</span><span><b class="dashed"></b>预测轨迹</span><span><b class="ref"></b>后续观测</span></div>
+          <button id="layers" aria-pressed="true" title="显示或隐藏识别框、标定范围和轨迹"><i data-icon="layers"></i>画面标注</button>
+        </div>
+        <div id="timeline">
+          <div id="marks" title="青色标记表示有共同预测的时段"></div>
+          <input type="range" id="seek" min="0" step="1" aria-label="视频进度">
+        </div>
+        <div class="line controls">
+          <button id="prev" aria-label="上一帧" title="上一帧 (←)"><i data-icon="prev"></i></button>
+          <button id="play" aria-label="播放" title="播放或暂停 (空格)"><i data-icon="play"></i></button>
+          <button id="next" aria-label="下一帧" title="下一帧 (→)"><i data-icon="next"></i></button>
+          <span class="time"><strong id="clock"></strong><span id="duration"></span></span>
+          <span id="frame"></span>
+          <select id="rate" aria-label="播放倍速"><option value=".25">0.25×</option><option value=".5">0.5×</option><option selected value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+          <button id="loop" aria-pressed="true" title="循环播放全片" aria-label="循环播放全片"><i data-icon="loop"></i></button>
+        </div>
+      </div>
+    </section>
+
+    <section class="chartPanel">
+      <div class="line">
+        <h2><i data-icon="wave"></i>速度曲线 <small>km/h</small></h2>
+        <div class="carTools">
+          <button id="auto" aria-pressed="true" title="跟随当前可比较的车辆">自动跟随</button>
+          <select id="car" aria-label="指定车辆"></select>
+        </div>
+      </div>
+      <div id="series"></div>
+      <div id="chartWrap"><canvas id="chart" aria-label="同车四种运动估计的速度，点击可跳转原片"></canvas><span id="chartEmpty" hidden></span></div>
+    </section>
+  </div>
+
+  <aside>
+    <section class="comparison">
+      <div class="line">
+        <h2><i data-icon="grid"></i>16 组实验对照</h2>
+        <div class="segments" id="horizons" aria-label="预测时长"></div>
+      </div>
+      <div class="filters">
+        <select id="zone" aria-label="比较路段"></select>
+        <select id="metric" aria-label="统计口径"></select>
+      </div>
+      <div id="matrix" role="group" aria-label="终点偏差矩阵，点击切换追踪器与运动模型"></div>
+      <div class="line matrixKey"><span id="count"></span><span><b class="bestKey"></b>最低偏差 · m</span></div>
+      <div class="winner"><i data-icon="award"></i><span id="winner"></span><strong id="score"></strong></div>
+    </section>
+
+    <section class="verify">
+      <div class="line">
+        <h2><i data-icon="target"></i>单车验证</h2>
+        <div id="sampleNav"><button id="back" aria-label="上一条共同预测" title="上一条共同预测"><i data-icon="left"></i></button><span id="sampleCount"></span><button id="ahead" aria-label="下一条共同预测" title="下一条共同预测"><i data-icon="right"></i></button></div>
+      </div>
+      <div class="line focusLine"><div id="focus"></div><button id="compare" aria-pressed="false" title="比较同一追踪器下的四种预测">四组同看</button></div>
+      <div class="readings">
+        <div><span id="speedLabel">起点车速</span><strong id="speed">—</strong> km/h</div>
+        <div><span>终点偏差</span><strong id="error">—</strong> m</div>
+      </div>
+      <div id="verifyGraph">
+        <canvas id="detail" aria-label="放大的终点偏差，菱形是预测，圆形是共同观测"></canvas>
+        <div id="alternatives" hidden></div>
+        <div id="missing" hidden><span id="reason"></span><button id="jump">定位可比样本</button></div>
+      </div>
+      <div class="line inspect"><span id="interval"></span><button id="target"></button></div>
+    </section>
+  </aside>
+</div>
+<div id="results" hidden>
+  <div class="line sectionTop">
+    <div><h2>四种追踪器，三档预测时长</h2><p id="summaryText"></p></div>
+    <div class="filters"><select id="zoneAll" aria-label="总览路段"></select><select id="metricAll" aria-label="总览统计口径"></select><button id="export"><i data-icon="download"></i>导出 CSV</button></div>
+  </div>
+  <div class="resultLayout">
+    <section class="ranking">
+      <div class="line"><h2>预测终点偏差 <small>米 · 越小越好</small></h2><span>点击数值回到对应的原片</span></div>
+      <div class="scroll"><table id="records"></table></div>
+      <p class="hint">色条长度只在同一列内比较。每列最低值以青色标出。共同样本随预测时长变化。</p>
+    </section>
+    <aside>
+      <section><h2>运动模型对照</h2><p class="hint">对四个追踪器的指标取平均</p><div id="modelBars"></div></section>
+      <section class="notes"><h2>如何解读结果</h2><div id="findings"></div></section>
+    </aside>
+  </div>
+</div>
+<footer><span><i data-icon="info"></i>试标定 · 车速仅供演示，终点偏差以检测框底边中心的路面投影为参照。</span><span class="hint">空格 播放 / 暂停　　← → 逐帧</span></footer>
+</main>
+<dialog id="about">
+  <div class="line"><h2>实验说明</h2><button id="close" aria-label="关闭"><i data-icon="close"></i></button></div>
+  <p id="source"></p>
+  <h3>怎么看回放</h3>
+  <p>点击矩阵切换组合。选车后，速度曲线显示该车在测速区内的读数，点击曲线可以跳到对应画面。进度条上方的青色短线标出当前路段和时长有共同预测的时段。</p>
+  <p>虚线从当前估计位置指向预测终点。“四组同看”会把四种运动模型的预测点画在同一张图里。点击“查看目标帧”，画面会跳到后来实际拍到的那一帧，保留此前的预测，便于核对。俯视图中两条路分别标定，不能横跨两块区域量距离。</p>
+  <h3>哪些记录参与计算</h3>
+  <p id="method"></p>
+  <p>均值按预测次数加权。每车等权会先对同一编号取平均，再对所有编号取平均。第 90 百分位反映偏差较大的一端。检测框也参与落地点纠偏，现场尺寸未经实测，这些数值无法验证绝对车速精度。</p>
+  <h3>快捷键</h3><p>空格播放或暂停，左右方向键逐帧，Home 和 End 跳到首尾，Esc 退出全屏或关闭说明。</p>
+</dialog>
+<script id="data" type="application/json">{{data}}</script>
+<script id="media" type="text/plain">{{movie}}</script>
+<script>{{script}}</script>
+</body></html>

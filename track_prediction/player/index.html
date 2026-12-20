@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>车辆轨迹回放</title>
+<style>{{player.css}}</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="heading">
+      <svg class="logo" viewBox="0 0 42 42" aria-hidden="true"><rect width="42" height="42" rx="12" fill="#006e68"/><path d="M10 30C12 7 30 34 32 11" fill="none" stroke="#fff" stroke-width="2.4"/><circle cx="10" cy="30" r="3.4" fill="#95f4da"/><circle cx="32" cy="11" r="3.4" fill="#ffbf60"/></svg>
+      <div><h1 id="title"></h1><div class="meta" id="subtitle"></div></div>
+    </div>
+    <nav id="clips" aria-label="选择车辆"></nav>
+  </header>
+  <div class="workspace">
+    <section class="viewer" aria-label="原始画面和俯视图">
+      <div id="view"><canvas id="picture"></canvas>
+        <div class="badge camera">原片 <span id="pts"></span></div>
+        <div class="badge road">俯视图</div>
+        <div id="status" hidden></div>
+      </div>
+      <div class="legend"><span><i class="hist"></i>观测轨迹</span><span><i class="pred"></i>此前预测</span><span><i class="actual"></i>目标时刻观测</span><span><i class="err"></i>位置偏差</span></div>
+    </section>
+    <aside>
+      <div class="reading"><span class="caption">当前车速</span><span id="scaleFlag" hidden>试标定</span></div>
+      <div class="speed"><strong id="speed">—</strong> km/h</div>
+      <div class="reading"><span class="caption">预测时长</span><div id="horizons" aria-label="预测时长"></div></div>
+      <div class="reading distance"><span>位置偏差</span><strong id="distance"></strong></div>
+      <div class="inset">
+        <canvas id="zoom" aria-label="预测点与观测点的误差连线局部放大图"></canvas>
+        <span id="grid"></span>
+        <div id="notice" hidden><div id="reason"></div><button id="jump">查看首次对照</button></div>
+      </div>
+      <div id="timing"></div>
+    </aside>
+  </div>
+  <section class="timeline">
+    <div class="chartTitle"><h2>速度曲线 <span>km/h</span></h2><span id="mean"></span></div>
+    <div class="chart"><canvas id="chart"></canvas>
+      <input type="range" min="0" step="1" id="scrub" aria-label="按帧定位">
+    </div>
+    <div class="transport">
+      <div class="counter"><strong id="frame"></strong><span id="time"></span></div>
+      <div class="keys">
+        <button id="home" title="回到首帧 (Home)" aria-label="回到首帧"><svg viewBox="0 0 24 24"><path d="M5 5v14M19 5 9 12l10 7z"/></svg></button>
+        <button id="prev" title="上一帧 (←)" aria-label="上一帧"><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></button>
+        <button id="play" aria-label="播放" title="播放 / 暂停 (空格)"><svg viewBox="0 0 24 24"><path id="playIcon" fill="currentColor" stroke="none" d="M6 3v18l15-9Z"/></svg></button>
+        <button id="next" title="下一帧 (→)" aria-label="下一帧"><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button>
+        <button id="end" title="跳到末帧 (End)" aria-label="跳到末帧"><svg viewBox="0 0 24 24"><path d="M19 5v14M5 5l10 7-10 7z"/></svg></button>
+      </div>
+      <div class="options">
+        <button id="loop" aria-label="循环播放" aria-pressed="true" title="循环播放"><svg viewBox="0 0 24 24"><path d="M18 7H7a4 4 0 0 0-4 4v2m12-9 3 3-3 3m-9 7h11a4 4 0 0 0 4-4v-2m-12 9-3-3 3-3"/></svg></button>
+        <select id="rate" aria-label="播放速度"><option value=".25">0.25×</option><option selected value=".5">0.5×</option><option value="1">1×</option><option value="2">2×</option></select>
+      </div>
+    </div>
+  </section>
+  <footer><span id="foot"></span><span class="shortcuts"><kbd>空格</kbd> 播放 / 暂停　<kbd>←</kbd> <kbd>→</kbd> 逐帧　拖动曲线定位</span></footer>
+</main>
+<script type="application/json" id="payload">{{data}}</script>
+<script>{{player.js}}</script>
+</body>
+</html>
